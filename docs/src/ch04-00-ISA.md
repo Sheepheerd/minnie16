@@ -12,7 +12,7 @@ surprising, it is called out in [Emulator notes](#emulator-notes) at the end.
 | State           | Width   | Notes                                                    |
 |-----------------|---------|----------------------------------------------------------|
 | `r0`            | 16 bits | Always reads as zero. Writes are discarded.              |
-| `r1`–`r14`      | 16 bits | General purpose. No calling convention is defined yet.   |
+| `r1`–`r14`      | 16 bits | General purpose. See [Calling convention](#calling-convention). |
 | `r15`           | 16 bits | General purpose. `JAL` writes its return address here.   |
 | `pc`            | 16 bits | Program counter. Not addressable as a register. Resets to `0x0000`. |
 | Halt flag       | 1 bit   | Set by `HALT` or by a jump to itself.                    |
@@ -229,6 +229,51 @@ The emulator stops when it executes `HALT`, or when an instruction leaves the
 
 After a halt, `pc` holds the address of the instruction that halted, not the
 one after it. A reserved `EXT` funct also halts, with an error message.
+
+## Calling convention
+
+The hardware only fixes two things: `r0` is zero and `JAL` writes `r15`.
+Everything else is software convention. This is the convention the example
+programs follow, and the one the Ghidra processor module assumes.
+
+| Register  | Role                        | Preserved across calls |
+|-----------|-----------------------------|:----------------------:|
+| `r0`      | Zero                        | —                      |
+| `r1`      | Argument 1, return value    | No                     |
+| `r2`–`r5` | Arguments 2–5               | No                     |
+| `r6`–`r9` | Temporaries                 | No                     |
+| `r10`     | Saved                       | Yes                    |
+| `r11`     | Stack pointer               | Yes                    |
+| `r12`–`r14` | Saved                     | Yes                    |
+| `r15`     | Return address              | No                     |
+
+- Arguments go in `r1`, `r2`, … `r5`. Any further arguments go on the stack,
+  the first one at `0(r11)`.
+- A 16-bit result is returned in `r1`. A 32-bit result is returned in
+  `r2:r1`, with the high word in `r2`.
+- A subroutine may overwrite `r1`–`r9` and `r15`. If it changes `r10`–`r14`
+  it must restore them before returning.
+- `r15` holds the return address. A subroutine that calls another one must
+  save `r15` first, like `score` in `pong.asm` does.
+- `r11` is the stack pointer. The stack grows down. There are no push or pop
+  instructions, so a program that wants a stack sets `r11` and moves it with
+  `ADDI`. Programs that never use a stack can leave `r11` alone.
+
+Because `r12`–`r14` survive calls, they are a good place for addresses that
+are set once and used everywhere. `pong.asm` keeps the framebuffer in `r12`,
+the I/O page in `r13` and its variables in `r14`.
+
+Hand-written assembly can break the convention when the caller knows exactly
+what the callee touches. The examples do this in a few places:
+
+- `paddle` in `pong.asm` takes an extra input in `r8` and returns its result
+  in `r2`, and the caller relies on `r1` surviving the call.
+- `greet.asm` relies on `r8` and `r9` surviving `puts`.
+- `pong.asm` uses `JAL frame` as a long jump back to the top of the main
+  loop, because `JMP` only reaches 128 instructions.
+
+These programs still run, but tools that assume the convention, like the
+Ghidra decompiler, show these spots less cleanly.
 
 ## Example program
 

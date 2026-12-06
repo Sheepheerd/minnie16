@@ -3,6 +3,10 @@ build/
 compile_commands.json
 .direnv/
 .cache
+result
+
+# Ghidra compiles this next to the .slaspec when the module folder is writable
+*.sla
 
 
 # Prerequisites

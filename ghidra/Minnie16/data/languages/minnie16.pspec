@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<processor_spec>
+  <programcounter register="pc"/>
+
+  <!-- Execution starts at 0x0000, and the device registers have names.
+       See docs/src/ch06-00-mmio.md. -->
+  <default_symbols>
+    <symbol name="reset"       address="ram:0x0000" entry="true"/>
+    <symbol name="FRAMEBUFFER" address="ram:0xE000"/>
+    <symbol name="TTY_OUT"     address="ram:0xFF00" size="1"/>
+    <symbol name="TTY_IN"      address="ram:0xFF02" size="1"/>
+    <symbol name="TTY_STAT"    address="ram:0xFF04" size="1"/>
+    <symbol name="KEYS"        address="ram:0xFF10" size="2"/>
+    <symbol name="VID_FLIP"    address="ram:0xFF12" size="2"/>
+    <symbol name="TICKS"       address="ram:0xFF14" size="2"/>
+  </default_symbols>
+
+  <!-- The framebuffer is plain RAM. The I/O page is volatile ("v"), so the
+       decompiler keeps every read and write instead of optimizing them away. -->
+  <default_memory_blocks>
+    <memory_block name="framebuffer" start_address="ram:0xE000" length="0x0C00"
+                  mode="rw" initialized="false"/>
+    <memory_block name="io" start_address="ram:0xFF00" length="0x100"
+                  mode="rwv" initialized="false"/>
+  </default_memory_blocks>
+</processor_spec>

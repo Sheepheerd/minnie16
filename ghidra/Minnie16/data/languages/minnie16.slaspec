@@ -1,0 +1,169 @@
+# SLEIGH specification for Minnie16
+#
+# 16-bit load/store machine. Every instruction is one little-endian 16-bit
+# word with the opcode in bits 15:12. See docs/src/ch04-00-ISA.md.
+
+define endian=little;
+define alignment=2;
+
+define space ram      type=ram_space      size=2 default;
+define space register type=register_space size=1;
+
+define register offset=0x00 size=2 [
+  r0 r1 r2  r3  r4  r5  r6  r7
+  r8 r9 r10 r11 r12 r13 r14 r15
+];
+define register offset=0x20 size=2 [ pc ];
+
+define token instr(16)
+  op     = (12,15)
+  rd     = (8,11)
+  rs1    = (4,7)
+  rs2    = (0,3)
+  rb     = (4,7)
+  rs     = (4,7)
+  imm4   = (0,3)
+  simm4  = (0,3) signed
+  imm8   = (0,7)
+  soff8  = (0,7) signed
+  soff12 = (0,11) signed
+  funct  = (0,3)
+;
+
+attach variables [ rd rs1 rs2 rb rs ] [
+  r0 r1 r2  r3  r4  r5  r6  r7
+  r8 r9 r10 r11 r12 r13 r14 r15
+];
+
+define pcodeop halt;
+
+# ---------------------------------------------------------------------------
+# Register operands
+#
+# r0 always reads as zero and ignores writes. Source operands export the
+# constant 0 for r0, and destination operands export a throwaway temporary,
+# so the decompiler never sees r0 as a real variable.
+
+RDsrc: rd is rd         { export rd; }
+RDsrc: rd is rd & rd=0  { export 0:2; }
+
+RDdst: rd is rd         { export rd; }
+RDdst: rd is rd & rd=0  { local tmp:2 = 0; export tmp; }
+
+RS1: rs1 is rs1         { export rs1; }
+RS1: rs1 is rs1 & rs1=0 { export 0:2; }
+
+RS2: rs2 is rs2         { export rs2; }
+RS2: rs2 is rs2 & rs2=0 { export 0:2; }
+
+RB: rb is rb            { export rb; }
+RB: rb is rb & rb=0     { export 0:2; }
+
+RS: rs is rs            { export rs; }
+RS: rs is rs & rs=0     { export 0:2; }
+
+# ---------------------------------------------------------------------------
+# Addressing
+
+# LW/SW: rb + imm4 * 2, displayed with the offset in bytes like the assembler.
+MemW: off(RB) is RB & imm4 [ off = imm4 << 1; ] {
+  local addr:2 = RB + off;
+  export *[ram]:2 addr;
+}
+
+# BEQZ/BNEZ: offset in instructions, relative to the next instruction.
+Rel8: dest is soff8 [ dest = inst_next + soff8 * 2; ] {
+  export *[ram]:2 dest;
+}
+
+# JAL: same, with a 12-bit offset.
+Rel12: dest is soff12 [ dest = inst_next + soff12 * 2; ] {
+  export *[ram]:2 dest;
+}
+
+# ---------------------------------------------------------------------------
+# R-type
+
+:ADD RDdst, RS1, RS2 is op=0x0 & RDdst & RS1 & RS2 { RDdst = RS1 + RS2; }
+# Assembler aliases: MOV rd, rs = ADD rd, rs, r0; NOP = ADD r0, r0, r0
+:MOV RDdst, RS1      is op=0x0 & RDdst & RS1 & rs2=0 { RDdst = RS1; }
+:NOP                 is op=0x0 & rd=0 & rs1=0 & rs2=0 { }
+
+:SUB RDdst, RS1, RS2 is op=0x1 & RDdst & RS1 & RS2 { RDdst = RS1 - RS2; }
+:AND RDdst, RS1, RS2 is op=0x3 & RDdst & RS1 & RS2 { RDdst = RS1 & RS2; }
+:OR  RDdst, RS1, RS2 is op=0x4 & RDdst & RS1 & RS2 { RDdst = RS1 | RS2; }
+
+# p-code INT_LEFT already gives 0 for shift amounts >= 16.
+:SLL RDdst, RS1, RS2 is op=0x5 & RDdst & RS1 & RS2 { RDdst = RS1 << RS2; }
+
+:SLT RDdst, RS1, RS2 is op=0x6 & RDdst & RS1 & RS2 { RDdst = zext(RS1 < RS2); }
+
+# ---------------------------------------------------------------------------
+# I-type
+
+:ADDI RDdst, RB, simm4 is op=0x2 & RDdst & RB & simm4 { RDdst = RB + simm4; }
+
+:LW RDdst, MemW is op=0x7 & RDdst & MemW { RDdst = MemW; }
+:SW RDsrc, MemW is op=0x8 & RDsrc & MemW { MemW = RDsrc; }
+
+# JALR: the target is computed before rd is written, so JALR r5, r5 works.
+:JALR RDdst, RB is op=0xD & RDdst & RB {
+  local target:2 = RB & 0xFFFE;
+  RDdst = inst_next;
+  call [target];
+}
+
+# JALR r0, rb discards the link, so it is a jump, not a call.
+:JALR RDdst, RB is op=0xD & rd=0 & RDdst & RB {
+  local target:2 = RB & 0xFFFE;
+  goto [target];
+}
+
+# JALR r0, r15 is the assembler's RET.
+:RET is op=0xD & rd=0 & rb=15 {
+  local target:2 = r15 & 0xFFFE;
+  return [target];
+}
+
+# ---------------------------------------------------------------------------
+# L-type
+
+:LIL RDdst, imm8 is op=0x9 & RDdst & imm8 { RDdst = imm8; }
+:LIH RDdst, imm8 is op=0xA & RDdst & imm8 { RDdst = (RDdst & 0x00FF) | (imm8 << 8); }
+
+# ---------------------------------------------------------------------------
+# B-type
+
+:BEQZ RDsrc, Rel8 is op=0xB & RDsrc & Rel8 { if (RDsrc == 0) goto Rel8; }
+:BNEZ RDsrc, Rel8 is op=0xC & RDsrc & Rel8 { if (RDsrc != 0) goto Rel8; }
+
+# BEQZ r0 always branches: the assembler's JMP.
+:JMP Rel8 is op=0xB & rd=0 & Rel8 { goto Rel8; }
+
+# ---------------------------------------------------------------------------
+# J-type
+
+:JAL Rel12 is op=0xE & Rel12 {
+  r15 = inst_next;
+  call Rel12;
+}
+
+# ---------------------------------------------------------------------------
+# X-type (EXT). These read and write rd. Reserved functs 0x7-0xF have no
+# constructor, so Ghidra shows them as bad instructions.
+
+# The emulator leaves pc on the HALT, so model it as a branch to itself.
+# That also tells Ghidra that execution does not fall through.
+:HALT is op=0xF & funct=0x0 {
+  halt();
+  goto inst_start;
+}
+
+:XOR  RDdst, RS is op=0xF & funct=0x1 & RDdst & RS { RDdst = RDdst ^ RS; }
+:SRL  RDdst, RS is op=0xF & funct=0x2 & RDdst & RS { RDdst = RDdst >> RS; }
+# INT_SRIGHT fills with the sign bit for amounts >= 16, same as shifting by 15.
+:SRA  RDdst, RS is op=0xF & funct=0x3 & RDdst & RS { RDdst = RDdst s>> RS; }
+:SLTS RDdst, RS is op=0xF & funct=0x4 & RDdst & RS { RDdst = zext(RDdst s< RS); }
+
+:LB RDdst, (RS) is op=0xF & funct=0x5 & RDdst & RS { RDdst = zext(*[ram]:1 RS); }
+:SB RDsrc, (RS) is op=0xF & funct=0x6 & RDsrc & RS { *[ram]:1 RS = RDsrc:1; }
